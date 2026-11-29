@@ -1,0 +1,66 @@
+name: veille
+
+# Lance le bot du dépôt privé sur les machines gratuites de GitHub (dépôt public = minutes illimitées).
+# Rien de personnel ici : le code, la config et les données restent dans le dépôt privé, lus et
+# réécrits avec le secret DONNEES_TOKEN. Les journaux de ce dépôt sont publics : le bot n'y écrit rien,
+# sa sortie va dans le dépôt privé (log_passage.txt).
+
+on:
+  schedule:
+    - cron: "4,24,44 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veille
+  cancel-in-progress: false
+
+jobs:
+  passage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Préparer
+        env:
+          DONNEES_TOKEN: ${{ secrets.DONNEES_TOKEN }}
+          DEPOT: ${{ secrets.DEPOT_PRIVE }}
+        run: |
+          set +x
+          git clone --quiet --depth 1 "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive >/dev/null 2>&1
+          git clone --quiet --depth 1 --branch sourcing-donnees "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive/sourcing/donnees >/dev/null 2>&1
+          pip install --quiet requests >/dev/null 2>&1
+          echo "prêt"
+
+      - name: Passage
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set +x
+          cd prive
+          n=$(python3 -c "import json;print(json.load(open('sourcing/config.json'))['rythme'].get('passages_par_lancement_public',1))" 2>/dev/null || echo 1)
+          for i in $(seq 1 $n); do
+            python3 sourcing/bot.py --donnees sourcing/donnees >> sourcing/donnees/log_passage.txt 2>&1 || true
+            if [ "$i" -lt "$n" ]; then sleep $((90 + RANDOM % 90)); fi
+          done
+          tail -n 400 sourcing/donnees/log_passage.txt > /tmp/l && mv /tmp/l sourcing/donnees/log_passage.txt
+          echo "fini"
+
+      - name: Enregistrer
+        run: |
+          set +x
+          cd prive/sourcing/donnees
+          rm -rf debug
+          git config user.name "bot-sourcing"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A >/dev/null 2>&1
+          git commit --quiet -m "Passage du $(date -u +%FT%TZ)" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3; do
+            git pull --quiet --rebase -X theirs origin sourcing-donnees >/dev/null 2>&1 || true
+            git push --quiet origin HEAD:sourcing-donnees >/dev/null 2>&1 && break
+            sleep $((i*5))
+          done
+          echo "enregistré"
