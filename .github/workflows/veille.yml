@@ -3,7 +3,7 @@ name: veille
 # Lance le bot du dépôt privé sur les machines gratuites de GitHub (dépôt public = minutes illimitées).
 # Rien de personnel ici : le code, la config et les données restent dans le dépôt privé, lus et
 # réécrits avec le secret DONNEES_TOKEN. Les journaux de ce dépôt sont publics : le bot n'y écrit rien,
-# sa sortie va dans le dépôt privé (log_passage.txt).
+# sa sortie va dans le dépôt privé (log_passage.txt). Planning : toutes les 20 min.
 
 on:
   schedule:
