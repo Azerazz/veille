@@ -28,8 +28,12 @@ jobs:
           DEPOT: ${{ secrets.DEPOT_PRIVE }}
         run: |
           set +x
-          git clone --quiet --depth 1 "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive >/dev/null 2>&1
-          git clone --quiet --depth 1 --branch sourcing-donnees "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive/sourcing/donnees >/dev/null 2>&1
+          [ -n "$DONNEES_TOKEN" ] || { echo "secret DONNEES_TOKEN absent"; exit 1; }
+          [ -n "$DEPOT" ] || { echo "secret DEPOT_PRIVE absent"; exit 1; }
+          git clone --quiet --depth 1 "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive >/dev/null 2>&1 \
+            || { echo "accès refusé : le token ne peut pas lire le dépôt privé"; exit 1; }
+          git clone --quiet --depth 1 --branch sourcing-donnees "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive/sourcing/donnees >/dev/null 2>&1 \
+            || { echo "accès refusé aux données"; exit 1; }
           pip install --quiet requests >/dev/null 2>&1
           echo "prêt"
 
@@ -60,7 +64,7 @@ jobs:
           git commit --quiet -m "Passage du $(date -u +%FT%TZ)" >/dev/null 2>&1 || exit 0
           for i in 1 2 3; do
             git pull --quiet --rebase -X theirs origin sourcing-donnees >/dev/null 2>&1 || true
-            git push --quiet origin HEAD:sourcing-donnees >/dev/null 2>&1 && break
+            if git push --quiet origin HEAD:sourcing-donnees >/dev/null 2>&1; then echo "enregistré"; exit 0; fi
             sleep $((i*5))
           done
-          echo "enregistré"
+          echo "écriture refusée : le token doit avoir Contents en lecture ET écriture"; exit 1
