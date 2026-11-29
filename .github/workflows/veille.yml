@@ -3,7 +3,9 @@ name: veille
 # Lance le bot du dépôt privé sur les machines gratuites de GitHub (dépôt public = minutes illimitées).
 # Rien de personnel ici : le code, la config et les données restent dans le dépôt privé, lus et
 # réécrits avec le secret DONNEES_TOKEN. Les journaux de ce dépôt sont publics : le bot n'y écrit rien,
-# sa sortie va dans le dépôt privé (log_passage.txt). Planning : toutes les 20 min.
+# sa sortie va dans le dépôt privé (log_passage.txt). Planning : toutes les 20 min. Le planning de GitHub
+# est peu fiable sur un dépôt neuf : chaque passage réussi relance donc le suivant 20 min après son début
+# (arrêt : rythme.relance_auto = false dans la config privée).
 
 on:
   schedule:
@@ -12,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: veille
@@ -20,8 +23,11 @@ concurrency:
 jobs:
   passage:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
+      - name: Début
+        run: echo "DEBUT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Préparer
         env:
           DONNEES_TOKEN: ${{ secrets.DONNEES_TOKEN }}
@@ -68,3 +74,14 @@ jobs:
             sleep $((i*5))
           done
           echo "écriture refusée : le token doit avoir Contents en lecture ET écriture"; exit 1
+
+      - name: Relancer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +x
+          auto=$(python3 -c "import json;print(json.load(open('prive/sourcing/config.json'))['rythme'].get('relance_auto',True))" 2>/dev/null || echo True)
+          [ "$auto" = "True" ] || { echo "relance coupée"; exit 0; }
+          attente=$((DEBUT + 1200 - $(date +%s)))
+          [ "$attente" -gt 0 ] && sleep "$attente"
+          gh workflow run veille.yml --repo "$GITHUB_REPOSITORY" --ref main >/dev/null 2>&1 && echo "relancé" || echo "relance impossible"
