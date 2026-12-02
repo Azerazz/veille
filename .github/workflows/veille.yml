@@ -5,7 +5,7 @@ name: veille
 # réécrits avec le secret DONNEES_TOKEN. Les journaux de ce dépôt sont publics : le bot n'y écrit rien,
 # sa sortie va dans le dépôt privé (log_passage.txt). Planning : toutes les 20 min. Le planning de GitHub
 # est peu fiable sur un dépôt neuf : chaque passage réussi relance donc le suivant 20 min après son début
-# (arrêt : rythme.relance_auto = false dans la config privée).
+# (arrêt : rythme.relance_auto = false dans la config privée). La relance a lieu même après un échec.
 
 on:
   schedule:
@@ -36,10 +36,15 @@ jobs:
           set +x
           [ -n "$DONNEES_TOKEN" ] || { echo "secret DONNEES_TOKEN absent"; exit 1; }
           [ -n "$DEPOT" ] || { echo "secret DEPOT_PRIVE absent"; exit 1; }
-          git clone --quiet --depth 1 "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive >/dev/null 2>&1 \
-            || { echo "accès refusé : le token ne peut pas lire le dépôt privé"; exit 1; }
-          git clone --quiet --depth 1 --branch sourcing-donnees "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive/sourcing/donnees >/dev/null 2>&1 \
-            || { echo "accès refusé aux données"; exit 1; }
+          # 3 essais : un refus passager de GitHub ne doit pas arrêter la chaîne
+          ok=0; for i in 1 2 3; do
+            rm -rf prive
+            git clone --quiet --depth 1 "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive >/dev/null 2>&1 \
+              && git clone --quiet --depth 1 --branch sourcing-donnees "https://x-access-token:${DONNEES_TOKEN}@github.com/${DEPOT}.git" prive/sourcing/donnees >/dev/null 2>&1 \
+              && { ok=1; break; }
+            sleep $((i*20))
+          done
+          [ "$ok" = 1 ] || { echo "accès refusé : le token ne peut pas lire le dépôt privé ou ses données (3 essais)"; exit 1; }
           pip install --quiet requests >/dev/null 2>&1
           echo "prêt"
 
@@ -76,6 +81,8 @@ jobs:
           echo "écriture refusée : le token doit avoir Contents en lecture ET écriture"; exit 1
 
       - name: Relancer
+        # aussi après un échec, sinon un seul raté arrête tout (planning GitHub peu fiable)
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
